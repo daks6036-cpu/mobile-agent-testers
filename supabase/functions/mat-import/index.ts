@@ -4,17 +4,20 @@
 //
 //   POST { kind: "reset",    run: { id, title, app_name?, demo_note?, source? } }
 //   POST { kind: "personas", runId, rows: [{ key, mapper, trace, explored?, notes?, findings? }] }
-//   POST { kind: "screens",  runId, rows: [{ nn, file, title, grp, elements, saliency?, storagePath }] }
+//   POST { kind: "screens",  runId, rows: [{ nn, file, title, grp, elements, saliency?, storagePath, url }] }
 //   POST { kind: "groups",   runId, rows: [{ gid, title, count, members }] }
 //   POST { kind: "files",    files: [{ path, b64, contentType }] }
+//   POST { kind: "pull-meta",  chunks: [url, ...] }         each URL holds one payload above
+//   POST { kind: "pull-files", base, files: [{ path, src, contentType }] }
 //
 // "reset" replaces the whole run (its rows cascade), "files" uploads screenshots
-// into the public mat-screens bucket and returns their URLs. "pull-files"
-// uploads screenshots fetched from a public base URL (a pushed branch of this
-// repo, for instance): the machine that runs the import never needs to reach
-// Supabase. Every call wants the shared ingest key in X-Mat-Import-Key, which
-// lives in the MAT_IMPORT_KEY project secret. Callers:
-// scripts/supabase_import.py, and nothing else.
+// into the public mat-screens bucket and returns their URLs. "pull-meta" and
+// "pull-files" fetch their payloads and screenshots from public URLs (a gist of
+// the meta batches, the pushed branch of this repo through a CDN for the
+// screenshots): the machine that runs the import never needs to reach Supabase.
+// Every call wants the shared ingest key in X-Mat-Import-Key, which lives in
+// the MAT_IMPORT_KEY project secret. Callers: scripts/supabase_import.py, and
+// nothing else.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const BUCKET = "mat-screens";
@@ -53,24 +56,15 @@ async function ensureBucket(): Promise<string | null> {
   return null;
 }
 
-Deno.serve(async (req: Request) => {
-  if (req.method !== "POST") return json({ ok: false, error: "POST only" }, 405);
-  const expected = Deno.env.get("MAT_IMPORT_KEY") ?? "";
-  if (!expected || !sameKey(req.headers.get("X-Mat-Import-Key") ?? "", expected)) {
-    return json({ ok: false, error: "forbidden" }, 403);
-  }
-  let body: Json;
-  try {
-    body = await req.json();
-  } catch {
-    return json({ ok: false, error: "not JSON" }, 400);
-  }
+// One ingest payload, whatever way it arrived (a request body, or fetched from
+// a URL by pull-meta). Returns {status, body} the serve handler sends as is.
+async function ingest(body: Json): Promise<{ status: number; body: Json }> {
   try {
     switch (body.kind) {
       case "reset": {
-        if (!body.run?.id || !body.run?.title) return json({ ok: false, error: "a run needs an id and a title" }, 400);
+        if (!body.run?.id || !body.run?.title) return { status: 400, body: { ok: false, error: "a run needs an id and a title" } };
         const del = await sb.from("mat_runs").delete().eq("id", body.run.id);
-        if (del.error) return json({ ok: false, error: del.error.message }, 500);
+        if (del.error) return { status: 500, body: { ok: false, error: del.error.message } };
         const { error } = await sb.from("mat_runs").insert({
           id: body.run.id,
           title: body.run.title,
@@ -78,8 +72,8 @@ Deno.serve(async (req: Request) => {
           ...(body.run.demo_note !== undefined ? { demo_note: body.run.demo_note } : {}),
           source: body.run.source ?? {},
         });
-        if (error) return json({ ok: false, error: error.message }, 500);
-        return json({ ok: true, reset: body.run.id });
+        if (error) return { status: 500, body: { ok: false, error: error.message } };
+        return { status: 200, body: { ok: true, reset: body.run.id } };
       }
       case "personas": {
         const rows = (body.rows ?? []).map((r: Json) => ({
@@ -91,10 +85,10 @@ Deno.serve(async (req: Request) => {
           findings: r.findings ?? null,
           ...(r.notes !== undefined ? { notes: r.notes } : {}),
         }));
-        if (!rows.length) return json({ ok: true, personas: 0 });
+        if (!rows.length) return { status: 200, body: { ok: true, personas: 0 } };
         const { error } = await sb.from("mat_personas").upsert(rows);
-        if (error) return json({ ok: false, error: error.message }, 500);
-        return json({ ok: true, personas: rows.length });
+        if (error) return { status: 500, body: { ok: false, error: error.message } };
+        return { status: 200, body: { ok: true, personas: rows.length } };
       }
       case "screens": {
         const rows = (body.rows ?? []).map((r: Json) => ({
@@ -109,10 +103,10 @@ Deno.serve(async (req: Request) => {
           storage_path: r.storagePath,
           url: r.url,
         }));
-        if (!rows.length) return json({ ok: true, screens: 0 });
+        if (!rows.length) return { status: 200, body: { ok: true, screens: 0 } };
         const { error } = await sb.from("mat_screens").upsert(rows);
-        if (error) return json({ ok: false, error: error.message }, 500);
-        return json({ ok: true, screens: rows.length });
+        if (error) return { status: 500, body: { ok: false, error: error.message } };
+        return { status: 200, body: { ok: true, screens: rows.length } };
       }
       case "groups": {
         const rows = (body.rows ?? []).map((r: Json) => ({
@@ -122,40 +116,68 @@ Deno.serve(async (req: Request) => {
           count: r.count ?? 0,
           members: r.members ?? [],
         }));
-        if (!rows.length) return json({ ok: true, groups: 0 });
+        if (!rows.length) return { status: 200, body: { ok: true, groups: 0 } };
         const { error } = await sb.from("mat_groups").upsert(rows);
-        if (error) return json({ ok: false, error: error.message }, 500);
-        return json({ ok: true, groups: rows.length });
+        if (error) return { status: 500, body: { ok: false, error: error.message } };
+        return { status: 200, body: { ok: true, groups: rows.length } };
       }
       case "files": {
         const err = await ensureBucket();
-        if (err) return json({ ok: false, error: err }, 500);
+        if (err) return { status: 500, body: { ok: false, error: err } };
         const out: Json[] = [];
         for (const f of body.files ?? []) {
           if (!/^image\/(png|svg\+xml)$/.test(f.contentType ?? "")) {
-            return json({ ok: false, error: `bad content type for ${f.path}` }, 400);
+            return { status: 400, body: { ok: false, error: `bad content type for ${f.path}` } };
           }
           const bytes = Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0));
           const { error } = await sb.storage.from(BUCKET).upload(f.path, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), {
             contentType: f.contentType,
             upsert: true,
           });
-          if (error) return json({ ok: false, error: `${f.path}: ${error.message}` }, 500);
+          if (error) return { status: 500, body: { ok: false, error: `${f.path}: ${error.message}` } };
           out.push({ path: f.path, url: sb.storage.from(BUCKET).getPublicUrl(f.path).data.publicUrl });
         }
-        return json({ ok: true, files: out });
+        return { status: 200, body: { ok: true, files: out } };
+      }
+      case "pull-meta": {
+        // body: { chunks: [url, ...] } — each URL holds one payload of the kinds
+        // above. Run in order: reset first, then the rows.
+        const out: Json[] = [];
+        for (const url of body.chunks ?? []) {
+          try {
+            const res = await fetch(url);
+            if (!res.ok) {
+              out.push({ url, error: `HTTP ${res.status}` });
+              continue;
+            }
+            const data = await res.json();
+            if (!["reset", "personas", "screens", "groups"].includes(data.kind)) {
+              out.push({ url, error: `not an ingest payload: ${data.kind}` });
+              continue;
+            }
+            const done = await ingest(data);
+            out.push(done.body.ok ? { url, ...(done.body) } : { url, error: done.body.error ?? "refused" });
+          } catch (e) {
+            out.push({ url, error: String((e as Error)?.message ?? e) });
+          }
+        }
+        return { status: out.every((o) => !o.error) ? 200 : 502, body: { ok: out.every((o) => !o.error), chunks: out } };
       }
       case "pull-files": {
         // body: { base, files: [{ path, src, contentType }] } — fetches each
         // file from base + src and uploads it to the bucket at path.
         const err = await ensureBucket();
-        if (err) return json({ ok: false, error: err }, 500);
+        if (err) return { status: 500, body: { ok: false, error: err } };
         const base = String(body.base ?? "").replace(/\/+$/, "");
-        if (!base) return json({ ok: false, error: "pull-files wants a base URL" }, 400);
+        if (!base && (body.files ?? []).some((f: Json) => !/^https?:\/\//i.test(f.src ?? ""))) {
+          return { status: 400, body: { ok: false, error: "pull-files wants a base URL for its relative srcs" } };
+        }
         const out: Json[] = [];
         for (const f of body.files ?? []) {
           try {
-            const res = await fetch(`${base}/${f.src}`);
+            // src may be relative to base, or a full URL on its own.
+            const url = /^https?:\/\//i.test(f.src ?? "") ? f.src : `${base}/${f.src}`;
+            const res = await fetch(url);
             if (!res.ok) {
               out.push({ path: f.path, error: `HTTP ${res.status}` });
               continue;
@@ -171,12 +193,28 @@ Deno.serve(async (req: Request) => {
             out.push({ path: f.path, error: String((e as Error)?.message ?? e) });
           }
         }
-        return json({ ok: out.every((o) => !o.error), files: out });
+        return { status: out.every((o) => !o.error) ? 200 : 502, body: { ok: out.every((o) => !o.error), files: out } };
       }
       default:
-        return json({ ok: false, error: "unknown kind" }, 400);
+        return { status: 400, body: { ok: false, error: "unknown kind" } };
     }
   } catch (e) {
-    return json({ ok: false, error: String((e as Error)?.message ?? e) }, 500);
+    return { status: 500, body: { ok: false, error: String((e as Error)?.message ?? e) } };
   }
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method !== "POST") return json({ ok: false, error: "POST only" }, 405);
+  const expected = Deno.env.get("MAT_IMPORT_KEY") ?? "";
+  if (!expected || !sameKey(req.headers.get("X-Mat-Import-Key") ?? "", expected)) {
+    return json({ ok: false, error: "forbidden" }, 403);
+  }
+  let body: Json;
+  try {
+    body = await req.json();
+  } catch {
+    return json({ ok: false, error: "not JSON" }, 400);
+  }
+  const done = await ingest(body);
+  return json(done.body, done.status);
 });

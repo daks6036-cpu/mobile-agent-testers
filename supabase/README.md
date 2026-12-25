@@ -17,7 +17,8 @@ same runs, for when you want the map on a URL instead of on your machine.
 | --- | --- |
 | `migrations/` | The schema: `mat_runs`, `mat_personas`, `mat_screens`, `mat_groups`, and the public `mat-screens` bucket. Applied as Supabase migrations `mat_dashboard_schema` and `mat_screens_bucket`. |
 | `functions/mat-api/` | The API the dashboard talks to — a port of the HTTP server of `scripts/dashboard.py`: `GET /run`, `GET /screen`, `POST /trace`, `POST /notes`. |
-| `functions/mat-import/` | The ingest: `reset`, `personas`, `screens`, `groups`, `files` (base64) and `pull-files` (fetch from a public URL). |
+| `functions/mat-import/` | The ingest: `reset`, `personas`, `screens`, `groups`, `files` (base64), `pull-meta` and `pull-files` (fetch payloads / screenshots from public URLs). |
+| `import-snapshot/` | The demo run's ingest payloads as one JSON file per request (`001-reset.json` … `006-groups.json`), so an import can be driven entirely from a CDN with no Supabase egress and no local run data. |
 | `../dashboard-supabase/` | The page, from `dashboard/`, pointed at `mat-api` by `config.js`. |
 | `../scripts/supabase_import.py` | Reads a collected run with the repo's own `dashboard.load_run()` and loads it: rows, screenshots and the read-back check. |
 
@@ -75,6 +76,25 @@ branch must be pushed first.
 
 The `pg_net` and `vault` extensions must be enabled: `create extension if not
 exists pg_net;` (vault ships with every project).
+
+### `pull-meta` and the import snapshot
+
+Besides direct payloads, `mat-import` accepts
+`{"kind":"pull-meta","chunks":[url, ...]}`: it fetches each URL and ingests
+whatever payload it holds (`reset`, `personas`, `screens`, `groups`). The
+committed `import-snapshot/` directory is exactly that — one JSON file per
+request, cut by `scripts/supabase_import.py --sql-out` and copied here — so a
+fresh project can load the demo run's rows with a single `pg_net` call whose
+URLs point at jsDelivr at a pinned commit:
+
+```
+https://cdn.jsdelivr.net/gh/<owner>/<repo>@<commit>/supabase/import-snapshot/demo-data/001-reset.json
+```
+
+The screenshots are not in the snapshot: `pull-files` requests fetch them from
+this repo through the same CDN (see `--files-from` above). Each file entry's
+`src` may be relative to `base`, or a full `https://` URL — a full URL is used
+as-is, and the batches this repo ships use full jsDelivr URLs.
 
 ## Serve the page
 

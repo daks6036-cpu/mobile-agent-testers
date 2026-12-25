@@ -300,6 +300,7 @@ def main(argv=None):
         except (OSError, ValueError):
             about = None
     meta = {
+        "about": about,
         "title": args.title or ("Demo on a real open-source app" if about and about.get("name") else run["run"]),
         "app_name": about.get("name") if isinstance(about, dict) else None,
         "demo_note": "Run it on your app" if isinstance(about, dict) and about.get("name") else None,

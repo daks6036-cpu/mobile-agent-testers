@@ -11,3 +11,6 @@ __pycache__/
 
 # the TEST_ACCOUNT secret, written for the agent during a run
 test_account.md
+
+# generated import payloads for the Supabase port (scripts/supabase_import.py --sql-out)
+import-out/

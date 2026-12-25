@@ -169,6 +169,25 @@ Open-source apps, with nothing planted. On [LocalSend](https://github.com/locals
 
 [Issues are ready to take](https://github.com/pierridotite/mobile-agent-testers/issues/9), some of them [good first issues](https://github.com/pierridotite/mobile-agent-testers/labels/good%20first%20issue): new personas, another agent CLI, GitLab CI, translations. Comment on the one you take so two people don't build the same thing. [CONTRIBUTING.md](CONTRIBUTING.md) says where each one starts and how to test it offline. Merged a pull request, or ran it on your app? [Show your work](docs/share.md).
 
+## The dashboard on Supabase
+
+The map does not have to live on your machine: `supabase/` holds the same
+dashboard ported to Supabase — the run in Postgres (`mat_runs`, `mat_personas`,
+`mat_screens`, `mat_groups`), the screenshots in Storage, the routes and rules
+of `scripts/dashboard.py` as edge functions, and the same page in
+`dashboard-supabase/`. Save a check or a comment from a browser, and it is in
+the database, for the whole team.
+
+```
+python3 scripts/supabase_import.py --url https://<project-ref>.supabase.co \
+    <collected run dir> [<another dir> ...]
+python3 -m http.server 8080 --bind 0.0.0.0 --directory dashboard-supabase
+# open http://localhost:8080/#t=<MAT_DASHBOARD_TOKEN>
+```
+
+What it sets up, the two secrets it needs, and how to import from a machine
+that cannot reach Supabase: [supabase/README.md](supabase/README.md).
+
 ## Hosted version for teams (exploring)
 
 The workflow here stays free, open source and complete. I'm exploring a hosted version for teams with private apps: macOS runners included (on a private repo, GitHub counts each macOS minute ten times) and a web dashboard to share the reports with the whole team, product managers included.

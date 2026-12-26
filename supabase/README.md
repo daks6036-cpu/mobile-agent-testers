@@ -108,6 +108,13 @@ then open `http://localhost:8080/#t=<MAT_DASHBOARD_TOKEN>`, or the URL the
 hosting gives you plus the same hash. Without the token the page shows the
 same "open the link the dashboard printed" message as the local server.
 
+For a public demo run, `config.js` can carry the token instead
+(`token: "…"` next to `api`): the page then opens with nothing at all — no
+link, no terminal. A `#t=` link and a token kept in the tab still win over
+it, and deleting the line goes back to link-only access. This repo ships the
+token of its demo run that way, since the run's screenshots are public
+objects anyway.
+
 ## Notes on the port
 
 - The edge functions run on Deno with `npm:@supabase/supabase-js@2` (the

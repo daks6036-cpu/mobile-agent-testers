@@ -852,12 +852,15 @@ const API = (window.MAT_CONFIG && window.MAT_CONFIG.api) || "api";
 
 // The server prints a link with a token after #: the token never leaves this machine, and a page
 // of another site cannot read the run without it. Kept for the tab, so a reload keeps working.
+// config.js may carry the token of a public demo run as a fallback, so the page opens without
+// any link; a #t= link (or a token kept in this tab) still wins over it.
 const TOKEN = (() => {
   const fromLink = new URLSearchParams(location.hash.slice(1)).get("t");
+  const fromConfig = (window.MAT_CONFIG && window.MAT_CONFIG.token) || "";
   try {
     if (fromLink) sessionStorage.setItem("dashboardToken", fromLink);
-    return fromLink || sessionStorage.getItem("dashboardToken") || "";
-  } catch (_) { return fromLink || ""; }
+    return fromLink || sessionStorage.getItem("dashboardToken") || fromConfig;
+  } catch (_) { return fromLink || fromConfig; }
 })();
 
 async function start() {
